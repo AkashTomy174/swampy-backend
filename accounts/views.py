@@ -9,6 +9,8 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from saamvy import notify
+
 from .models import ActivityLog, PartnerProfile, User, log
 from .permissions import IsAdminRole
 from .serializers import AlreadyApplied, PartnerAdminSerializer, PartnerRequestSerializer, user_payload
@@ -61,9 +63,10 @@ class PartnerRequestView(APIView):
         s = PartnerRequestSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         try:
-            s.save()
+            profile = s.save()
         except AlreadyApplied:
             return Response({'code': 'exists', 'detail': 'A request with this email already exists.'}, status=409)
+        notify.partner_requested(profile)
         return Response({'status': 'pending'}, status=status.HTTP_201_CREATED)
 
 
@@ -89,8 +92,8 @@ class PartnerAdminViewSet(ReadOnlyModelViewSet):
         return (PartnerProfile.objects.select_related('user')
                 .annotate(sales_count=Count('sales'), sales_amount=Coalesce(Sum(amount), Value(0), output_field=DecimalField(max_digits=16, decimal_places=2))))
 
-    def _change(self, request, pk, action_name, **fields):
-        p = PartnerProfile.objects.get(pk=pk)
+    def _change(self, request, pk, action_name, mail=None, **fields):
+        p = PartnerProfile.objects.select_related('user').get(pk=pk)
         for k, v in fields.items():
             setattr(p, k, v)
         p.reviewed_at = timezone.now()
@@ -98,16 +101,20 @@ class PartnerAdminViewSet(ReadOnlyModelViewSet):
         p.save()
         p.sync_user()
         log(request.user, action_name, p.company)
+        if mail:
+            mail(p)
         return Response(self.get_serializer(self.get_queryset().get(pk=pk)).data)
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
-        return self._change(request, pk, 'Accepted partner request', status='approved', enabled=True, reject_reason='')
+        return self._change(request, pk, 'Accepted partner request', mail=notify.partner_approved,
+                            status='approved', enabled=True, reject_reason='')
 
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
         reason = str(request.data.get('reason', ''))[:300].strip()
-        return self._change(request, pk, 'Rejected partner request', status='rejected', reject_reason=reason)
+        return self._change(request, pk, 'Rejected partner request', mail=notify.partner_rejected,
+                            status='rejected', reject_reason=reason)
 
     @action(detail=True, methods=['post'])
     def enable(self, request, pk=None):

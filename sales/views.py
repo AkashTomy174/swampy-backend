@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from accounts.models import PartnerProfile, log
 from accounts.permissions import IsActivePartner, IsAdminRole
+from saamvy import notify
 
 from . import reports
 from .models import SaleEntry
@@ -120,5 +121,5 @@ class EnquiryCreate(APIView):
     def post(self, request):
         s = EnquirySerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        s.save()
+        notify.enquiry_received(s.save())
         return Response(s.data, status=201)

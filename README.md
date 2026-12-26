@@ -14,6 +14,13 @@ Settings come from environment variables: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`,
 `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `POSTGRES_DB` / `POSTGRES_USER` /
 `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` to switch from SQLite to PostgreSQL.
 
+Emails (`saamvy/notify.py`): admins hear about new partner requests and enquiries, and applicants
+hear when their request is accepted or rejected (with the reason). Without `EMAIL_HOST` they are
+printed in the runserver console. To send for real set `EMAIL_HOST`, `EMAIL_PORT` (587),
+`EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (1), `DEFAULT_FROM_EMAIL`, and `SITE_URL`
+(the site's address, used in the links). `NOTIFY_EMAILS` (comma separated) picks who gets the admin
+alerts; empty means every active admin. A failed send is logged and never fails the request.
+
 ## Apps
 
 - `accounts` – `User` (email login, role admin or partner), `PartnerProfile` (request and
@@ -50,5 +57,4 @@ Settings come from environment variables: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`,
 Login and partner requests are rate limited (10 per minute, 5 per hour). Django's own admin is
 at `/django-admin/`.
 
-Not done yet: emails to applicants on accept or reject, password reset, deployment settings
-(Gunicorn, Nginx, HTTPS).
+Not done yet: password reset, deployment settings (Gunicorn, Nginx, HTTPS).

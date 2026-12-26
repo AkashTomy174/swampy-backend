@@ -1,5 +1,7 @@
 from datetime import date, timedelta
+from unittest import mock
 
+from django.core import mail
 from django.core.management import call_command
 from rest_framework.test import APITestCase
 
@@ -69,6 +71,28 @@ class FlowTests(APITestCase):
         self.client.post(f'/api/admin/partners/{pid}/reject/', {'reason': 'Need a trade licence copy.'}, format='json')
         st = self.client.get('/api/partners/request-status/', {'email': 'alnoor@example.com'}).data
         self.assertEqual(st, {'status': 'rejected', 'reason': 'Need a trade licence copy.'})
+
+    def test_notification_emails(self):
+        self.client.post('/api/partners/request/', {'company': 'Kayal Traders', 'contact': 'Meera', 'email': 'kayal@example.com', 'phone': '+91 9',
+                                                    'city': 'Alappuzha', 'country': 'India', 'type': 'agent', 'password': 'kayal-pass-2026'}, format='json')
+        self.client.post('/api/enquiries/', {'product': 'Tuna', 'quantity': '5 t', 'destination': 'Dubai', 'contact': 'buyer@example.com'}, format='json')
+        self.admin()
+        pid = PartnerProfile.objects.get(user__email='kayal@example.com').id
+        self.client.post(f'/api/admin/partners/{pid}/approve/')
+        pid = PartnerProfile.objects.get(user__email='alnoor@example.com').id
+        self.client.post(f'/api/admin/partners/{pid}/reject/', {'reason': 'Need a trade licence copy.'}, format='json')
+        sent = [(m.subject, m.to) for m in mail.outbox]
+        self.assertEqual(sent, [
+            ('New partner request: Kayal Traders', ['admin@saamvy.example']),
+            ('New enquiry: Tuna', ['admin@saamvy.example']),
+            ('Your Saamvy partner request is accepted', ['kayal@example.com']),
+            ('Your Saamvy partner request', ['alnoor@example.com']),
+        ])
+        self.assertIn('Need a trade licence copy.', mail.outbox[3].body)
+
+        with self.settings(NOTIFY_EMAILS=['sales@example.com']), mock.patch('saamvy.notify.send_mail', side_effect=OSError('smtp down')):
+            r = self.client.post('/api/enquiries/', {'product': 'Mass', 'quantity': '1 t', 'destination': 'Kochi', 'contact': '+91 9000000000'}, format='json')
+        self.assertEqual(r.status_code, 201)  # a failed send does not lose the enquiry
 
     def test_report_analytics_pdf_and_products(self):
         self.admin()
