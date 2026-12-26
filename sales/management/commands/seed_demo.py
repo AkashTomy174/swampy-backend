@@ -1,0 +1,86 @@
+"""Fill an empty database with SAMPLE DATA so the panels can be shown.
+
+    python manage.py seed_demo            # admin + sample partners, products, 120 days of sales
+    python manage.py seed_demo --admin-only
+
+Every partner, price and sale it creates is made up. Do not run it on the live database.
+"""
+import random
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.core.management.base import BaseCommand
+from django.db import transaction
+
+from accounts.models import PartnerProfile, User
+from catalog.models import Product
+from sales.models import SaleEntry
+
+PRODUCTS = [
+    ('tuna', 'Tuna Fish', 'ട്യൂണ', 'टूना मछली', 'Whole and cut tuna, graded and packed chilled or frozen.', 320),
+    ('ayakoora', 'Ayakoora', 'അയക്കൂറ', 'अयकूरा (सुरमई)', 'A prized Kerala table fish, graded by size and packed for trade.', 620),
+    ('lobster', 'Lobster', 'ലോബ്സ്റ്റർ', 'लॉबस्टर', 'Premium lobster for export and high-end buyers.', 1850),
+    ('mass', 'Mass', 'മാസ്', 'मास', 'Quality Mass, packed for trade and export.', 280),
+]
+PARTNERS = [
+    ('Gulf Fresh Imports LLC', 'Rashid Al Mansoori', 'gulffresh@example.com', 'Dubai', 'United Arab Emirates', 'importer', 'approved', True, 'export'),
+    ('Bharat Sea Traders', 'Anil Kumar', 'bharatsea@example.com', 'Kollam', 'India', 'agent', 'approved', True, 'wholesale'),
+    ('Malabar Hotels Supply', 'Fathima Riyas', 'malabarhotels@example.com', 'Kozhikode', 'India', 'hotel', 'approved', True, 'distribution'),
+    ('Coastline Brokers', 'George Mathew', 'coastline@example.com', 'Kochi', 'India', 'broker', 'approved', False, 'export'),
+    ('Thrissur Fish Mart', 'Priya Menon', 'thrissurmart@example.com', 'Thrissur', 'India', 'retailer', 'pending', True, None),
+    ('Al Noor Foods', 'Salim Hamdan', 'alnoor@example.com', 'Muscat', 'Oman', 'importer', 'pending', True, None),
+    ('Quick Catch Agencies', 'Rahul Das', 'quickcatch@example.com', 'Mangaluru', 'India', 'agent', 'rejected', True, None),
+]
+
+
+class Command(BaseCommand):
+    help = 'Create the demo admin and SAMPLE partners, products and sales.'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--admin-only', action='store_true')
+
+    @transaction.atomic
+    def handle(self, *args, admin_only=False, **kw):
+        admin, made = User.objects.get_or_create(email='admin@saamvy.example', defaults={'role': 'admin', 'is_staff': True, 'is_superuser': True})
+        if made:
+            admin.set_password('admin-demo')
+            admin.save()
+        if admin_only:
+            return self.stdout.write('Admin ready: admin@saamvy.example / admin-demo')
+        if SaleEntry.objects.exists():
+            return self.stdout.write(self.style.WARNING('Sales already exist, nothing seeded.'))
+
+        prods = []
+        for i, (key, name, ml, hi, desc, price) in enumerate(PRODUCTS):
+            p, _ = Product.objects.get_or_create(key=key, defaults=dict(name=name, name_ml=ml, name_hi=hi, description=desc, price_per_kg=price, sort_order=i))
+            prods.append(p)
+
+        partners = []
+        for company, contact, email, city, country, typ, status, enabled, channel in PARTNERS:
+            u = User.objects.create_user(email=email, password='partner-demo', role='partner')
+            p = PartnerProfile.objects.create(user=u, company=company, contact=contact, phone='+91 90000 00000', city=city,
+                                              country=country, type=typ, status=status, enabled=enabled,
+                                              reject_reason='Could not verify the trade licence.' if status == 'rejected' else '')
+            p.sync_user()
+            if channel:
+                partners.append((p, channel))
+
+        r = random.Random(20261219)
+        direct = ['Walk-in trade buyer', 'Kerala Seafood Retail', 'Harbour Kitchen', 'Lakeside Resort']
+        dests = {'export': ['Dubai', 'Muscat', 'Singapore'], 'wholesale': ['Ernakulam', 'Kollam', 'Kozhikode'], 'distribution': ['Aluva', 'Kakkanad', 'Vyttila']}
+        rows = []
+        for back in range(120, -1, -1):
+            d = date.today() - timedelta(days=back)
+            for _ in range(r.randint(1, 3)):
+                prod = r.choice(prods)
+                partner, channel = r.choice(partners) if r.random() < 0.62 else (None, r.choice(list(dests)))
+                if partner and not partner.enabled and back < 30:
+                    partner, channel = partners[1]
+                base = {'export': 900, 'wholesale': 400, 'distribution': 120}[channel]
+                qty = max(5, round(base * (0.4 + r.random() * 1.2) / (6 if prod.price_per_kg > 1000 else 1) / 5) * 5)
+                rate = (prod.price_per_kg * Decimal(str(round(0.92 + r.random() * 0.16, 3)))).quantize(Decimal('1'))
+                rows.append(SaleEntry(date=d, product=prod, partner=partner, buyer=partner.company if partner else r.choice(direct),
+                                      channel=channel, qty_kg=qty, rate_per_kg=rate, destination=r.choice(dests[channel]), created_by=admin))
+        SaleEntry.objects.bulk_create(rows)
+        self.stdout.write(self.style.SUCCESS(f'Seeded {len(prods)} products, {len(PARTNERS)} partners, {len(rows)} sales entries.'))
+        self.stdout.write('Admin: admin@saamvy.example / admin-demo · Partners: <email> / partner-demo')
