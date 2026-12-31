@@ -1,3 +1,5 @@
+import io
+import json
 import os
 import re
 import subprocess
@@ -5,6 +7,7 @@ import sys
 import threading
 from datetime import date, timedelta
 from unittest import mock
+from urllib.error import HTTPError
 
 from django.conf import settings
 from django.core import mail
@@ -24,6 +27,7 @@ class FlowTests(APITestCase):
 
     def setUp(self):
         cache.clear()  # the login rate limit must not carry over between tests
+        self.addCleanup(self.sent)  # nor may a late email
 
     def login(self, email, pw):
         r = self.client.post('/api/auth/login/', {'email': email, 'password': pw}, format='json')
@@ -111,7 +115,7 @@ class FlowTests(APITestCase):
         ])
         self.assertIn('Need a trade licence copy.', mail.outbox[3].body)
 
-        with self.settings(NOTIFY_EMAILS=['sales@example.com']), mock.patch('saamvy.notify.send_mail', side_effect=OSError('smtp down')):
+        with self.settings(NOTIFY_EMAILS=['sales@example.com']), mock.patch('saamvy.notify.send_mail', side_effect=OSError('mail service down')):
             r = self.client.post('/api/enquiries/', {'product': 'Mass', 'quantity': '1 t', 'destination': 'Kochi', 'contact': '+91 9000000000'}, format='json')
             self.sent()
         self.assertEqual(r.status_code, 201)  # a failed send does not lose the enquiry
@@ -255,6 +259,16 @@ class FlowTests(APITestCase):
         run = lambda **extra: subprocess.run([sys.executable, '-c', 'import saamvy.settings'], cwd=settings.BASE_DIR, env={**env, **extra}, capture_output=True, text=True)
         self.assertIn('Set DJANGO_SECRET_KEY and POSTGRES_DB', run().stderr)
         self.assertEqual(run(DJANGO_SECRET_KEY='x', POSTGRES_DB='x').returncode, 0)
+
+    def test_resend_backend(self):
+        with self.settings(EMAIL_BACKEND='saamvy.resend.EmailBackend', RESEND_API_KEY='re_test'), mock.patch('saamvy.resend.urlopen') as urlopen:
+            mail.send_mail('Hi', 'Body', 'Saamvy <noreply@example.com>', ['a@example.com'])
+            req = urlopen.call_args.args[0]
+            self.assertEqual(json.loads(req.data), {'from': 'Saamvy <noreply@example.com>', 'to': ['a@example.com'], 'subject': 'Hi', 'text': 'Body'})
+            self.assertEqual((req.get_header('Authorization'), req.get_header('User-agent')), ('Bearer re_test', 'saamvy-api/1.0'))
+            urlopen.side_effect = HTTPError(req.full_url, 403, 'Forbidden', {}, io.BytesIO(b'domain is not verified'))
+            with self.assertRaisesRegex(OSError, '403: domain is not verified'):
+                mail.send_mail('Hi', 'Body', None, ['a@example.com'])
 
     def test_future_date_refused(self):
         self.admin()

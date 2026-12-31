@@ -118,16 +118,10 @@ if not DEBUG:
 
 CORS_ALLOWED_ORIGINS = [o for o in os.environ.get('CORS_ALLOWED_ORIGINS', 'http://localhost:5173').split(',') if o]
 
-# Email. Without EMAIL_HOST, mails are printed to the console instead of sent.
+# Email, through Resend. Without RESEND_API_KEY, mails are printed to the console instead of sent.
 SITE_URL = os.environ.get('SITE_URL', 'http://localhost:5173').rstrip('/')
-EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
-EMAIL_BACKEND = ('django.core.mail.backends.smtp.EmailBackend' if EMAIL_HOST
-                 else 'django.core.mail.backends.console.EmailBackend')
-EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
-EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
-EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', '1') == '1'
-EMAIL_TIMEOUT = 10
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'noreply@localhost')
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '')
+EMAIL_BACKEND = 'saamvy.resend.EmailBackend' if RESEND_API_KEY else 'django.core.mail.backends.console.EmailBackend'
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or 'noreply@localhost'
 # Who hears about new partner requests and enquiries. Empty means every active admin.
 NOTIFY_EMAILS = [e for e in os.environ.get('NOTIFY_EMAILS', '').split(',') if e]

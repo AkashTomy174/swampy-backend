@@ -17,9 +17,9 @@ Settings come from environment variables: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`,
 `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` to switch from SQLite to PostgreSQL.
 
 Emails (`saamvy/notify.py`): admins hear about new partner requests and enquiries, and applicants
-hear when their request is accepted or rejected (with the reason). Without `EMAIL_HOST` they are
-printed in the runserver console. To send for real set `EMAIL_HOST`, `EMAIL_PORT` (587),
-`EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (1), `DEFAULT_FROM_EMAIL`, and `SITE_URL`
+hear when their request is accepted or rejected (with the reason). They go through
+Resend (`saamvy/resend.py`); without `RESEND_API_KEY` they are printed in the runserver console. To send
+for real set `RESEND_API_KEY`, `DEFAULT_FROM_EMAIL` (on a domain verified in Resend) and `SITE_URL`
 (the site's address, used in the links). `NOTIFY_EMAILS` (comma separated) picks who gets the admin
 alerts; empty means every active admin. A failed send is logged and never fails the request.
 
@@ -69,8 +69,7 @@ at `/django-admin/`.
 2. Attach a volume to the API service at `/data` and set `MEDIA_ROOT=/data/media`, or product photos
    are lost at each deploy.
 3. Set the variables in `.env.example`.
-4. Railway blocks SMTP below its Pro plan. On a smaller plan no email goes out until
-   `saamvy/notify.py` uses an email service's HTTPS API instead.
+4. Email: add and verify the domain at resend.com, then set `RESEND_API_KEY` and `DEFAULT_FROM_EMAIL`.
 5. In the service's shell: `python manage.py createsuperuser` for the first admin, then
    `python manage.py seed_demo --products-only` for the four products. Set their real prices in the
    admin panel.
