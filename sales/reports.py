@@ -2,8 +2,10 @@
 from collections import defaultdict
 from datetime import date, timedelta
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 from django.db.models import DecimalField, ExpressionWrapper, F
+from django.utils import timezone
 
 from .models import SaleEntry
 
@@ -11,7 +13,7 @@ CHANNELS = dict(SaleEntry.Channel.choices)
 
 
 def parse_range(params, default_days=7):
-    today = date.today()
+    today = timezone.localdate()
     try:
         to = date.fromisoformat(params.get('to')) if params.get('to') else today
         frm = date.fromisoformat(params.get('from')) if params.get('from') else to - timedelta(days=default_days - 1)
@@ -45,7 +47,8 @@ def filtered(frm, to, partner=None, product=None, channel=None):
 def totals(rows):
     amount = sum(float(r.line) for r in rows)
     qty = sum(float(r.qty_kg) for r in rows)
-    return {'amount': amount, 'qty_kg': qty, 'count': len(rows), 'avg_rate': amount / qty if qty else 0}
+    commission = sum(float(r.commission) for r in rows)
+    return {'amount': amount, 'qty_kg': qty, 'count': len(rows), 'avg_rate': amount / qty if qty else 0, 'commission': commission}
 
 
 def summary(rows, frm, to):
@@ -71,7 +74,7 @@ def summary(rows, frm, to):
 
 
 def sales_pdf(title, scope, frm, to, rows, tots, partner_view=False):
-    """A4 PDF with a header, four totals and the entries table (reportlab)."""
+    """A4 PDF with a header, the totals (plus commission for a partner) and the entries table (reportlab)."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet
@@ -89,11 +92,15 @@ def sales_pdf(title, scope, frm, to, rows, tots, partner_view=False):
         Paragraph('<font color="#071a3d" size="20"><b>SAAMVY</b></font>  <font size="8" color="#5d6b84">MARINE EXPORT INTERNATIONAL LLP · Ernakulam, Kerala</font>', st['Normal']),
         Spacer(1, 6 * mm),
         Paragraph(f'<b>{title}</b> · {frm.strftime("%d %b %Y")} to {to.strftime("%d %b %Y")}', st['Heading3']),
-        Paragraph(scope, st['Normal']),
+        Paragraph(escape(scope), st['Normal']),  # company names are typed by the public
         Spacer(1, 4 * mm),
     ]
-    tiles = Table([['Sales value', 'Quantity', 'Entries', 'Average rate'],
-                   [rs(tots['amount']), f"{tots['qty_kg']:,.0f} kg", str(tots['count']), rs(tots['avg_rate']) + ' / kg']])
+    labels = ['Sales value', 'Quantity', 'Entries', 'Average rate']
+    values = [rs(tots['amount']), f"{tots['qty_kg']:,.0f} kg", str(tots['count']), rs(tots['avg_rate']) + ' / kg']
+    if partner_view:
+        labels.append('Commission')
+        values.append(rs(tots['commission']))
+    tiles = Table([labels, values])
     tiles.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f0f5f9')), ('FONTSIZE', (0, 0), (-1, 0), 8),
                                ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor('#5d6b84')), ('FONTSIZE', (0, 1), (-1, 1), 12),
                                ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'), ('LINEABOVE', (0, 0), (-1, 0), 2, gold)]))

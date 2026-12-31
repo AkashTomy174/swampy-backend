@@ -1,6 +1,10 @@
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from .models import PartnerProfile, User, log
 
@@ -15,6 +19,18 @@ def user_payload(user):
         p = user.partner
         data.update(name=p.contact, partner_id=p.id, company=p.company)
     return data
+
+
+class RefreshSerializer(TokenRefreshSerializer):
+    """Refuses to refresh a sign-in made before the password last changed. simplejwt's
+    CHECK_REVOKE_TOKEN checks this on requests but not on refreshes."""
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs['refresh'])
+        user = User.objects.filter(pk=refresh.get(api_settings.USER_ID_CLAIM)).first()
+        if not user or refresh.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(user.password):
+            raise AuthenticationFailed('The password was changed. Please sign in again.', code='password_changed')
+        return super().validate(attrs)
 
 
 class PartnerRequestSerializer(serializers.Serializer):
@@ -62,9 +78,16 @@ class PartnerAdminSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(source='user.email', read_only=True)
     sales_count = serializers.IntegerField(read_only=True)
     sales_amount = serializers.FloatField(read_only=True)
+    commission_amount = serializers.SerializerMethodField()
+    # The only field an admin can change here (PATCH /api/admin/partners/<id>/).
+    commission_pct = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=100, coerce_to_string=False)
 
     class Meta:
         model = PartnerProfile
         fields = ['id', 'company', 'contact', 'email', 'phone', 'city', 'country', 'type', 'message', 'status',
-                  'enabled', 'reject_reason', 'requested_at', 'reviewed_at', 'sales_count', 'sales_amount']
-        read_only_fields = fields
+                  'enabled', 'reject_reason', 'requested_at', 'reviewed_at', 'sales_count', 'sales_amount',
+                  'commission_pct', 'commission_amount']
+        read_only_fields = [f for f in fields if f != 'commission_pct']
+
+    def get_commission_amount(self, o):
+        return float(o.commission_x100) / 100

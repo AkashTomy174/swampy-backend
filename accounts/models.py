@@ -1,4 +1,5 @@
 from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -63,6 +64,10 @@ class PartnerProfile(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     enabled = models.BooleanField(default=True)
     reject_reason = models.CharField(max_length=300, blank=True)
+    # The partner's share of each sale they bring, as a % of the sale value. Each sale saves
+    # the rate it was made at (SaleEntry.commission_pct), so changing this only affects new sales.
+    commission_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0,
+                                         validators=[MinValueValidator(0), MaxValueValidator(100)])
     requested_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')

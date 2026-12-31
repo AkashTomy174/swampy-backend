@@ -9,7 +9,9 @@ python manage.py runserver          # http://127.0.0.1:8000
 python manage.py test
 ```
 
-`seed_demo --admin-only` creates just the demo admin. Never run `seed_demo` on the live database.
+`seed_demo --admin-only` creates just the demo admin. Both refuse to run on a server.
+`manage.py` turns `DJANGO_DEBUG` on by default for local work; the web server does not, and refuses
+to start without `DJANGO_SECRET_KEY` and `POSTGRES_DB`. See `.env.example` for every setting.
 Settings come from environment variables: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`,
 `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `POSTGRES_DB` / `POSTGRES_USER` /
 `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` to switch from SQLite to PostgreSQL.
@@ -41,7 +43,9 @@ alerts; empty means every active admin. A failed send is logged and never fails 
 | GET `/api/auth/me/` | signed in | current user |
 | POST `/api/partners/request/` | anyone | partner request (creates an inactive login); 409 `exists` |
 | GET `/api/partners/request-status/?email=` | anyone | none / pending / approved / rejected (+ reason) / disabled |
-| GET `/api/products/` | anyone | products shown on the website |
+| POST `/api/auth/password-reset/` | anyone | `{email}`; emails a link if the account exists, same answer either way |
+| POST `/api/auth/password-reset/confirm/` | anyone | `{uid, token, password}` |
+| GET `/api/products/` | anyone | products shown on the website, without prices |
 | `/api/admin/products/` (+ `/{id}/`) | admin | list, add (multipart for photo), edit, delete |
 | GET `/api/admin/partners/` | admin | all requests and partners with sales totals |
 | POST `/api/admin/partners/{id}/approve\|reject\|enable\|disable/` | admin | reject takes `{reason}` |
@@ -54,7 +58,22 @@ alerts; empty means every active admin. A failed send is logged and never fails 
 | GET `/api/partner/sales/report.pdf?from&to` | partner | own report as PDF |
 | POST `/api/enquiries/` | anyone | quote form |
 
-Login and partner requests are rate limited (10 per minute, 5 per hour). Django's own admin is
+Login (10 per minute), partner requests and password resets (5 per hour), quote requests (10 per
+hour) and status checks (20 per minute) are rate limited per visitor. Django's own admin is
 at `/django-admin/`.
 
-Not done yet: password reset, deployment settings (Gunicorn, Nginx, HTTPS).
+## Deploy (Railway)
+
+1. New project from this repo, plus a PostgreSQL database. `railway.json` has the build, migrate,
+   start and health check commands.
+2. Attach a volume to the API service at `/data` and set `MEDIA_ROOT=/data/media`, or product photos
+   are lost at each deploy.
+3. Set the variables in `.env.example`.
+4. Railway blocks SMTP below its Pro plan. On a smaller plan no email goes out until
+   `saamvy/notify.py` uses an email service's HTTPS API instead.
+5. In the service's shell: `python manage.py createsuperuser` for the first admin, then
+   `python manage.py seed_demo --products-only` for the four products. Set their real prices in the
+   admin panel.
+6. Turn on database backups.
+
+Keep one worker and one replica: the rate limits are counted in memory.

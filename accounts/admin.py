@@ -12,5 +12,13 @@ class UserAdmin(Base):
     add_fieldsets = ((None, {'classes': ('wide',), 'fields': ('email', 'role', 'password1', 'password2')}),)
 
 
-admin.site.register(PartnerProfile)
+@admin.register(PartnerProfile)
+class PartnerProfileAdmin(admin.ModelAdmin):
+    list_display = ['company', 'contact', 'status', 'enabled', 'commission_pct']
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        obj.sync_user()  # the login follows the status
+
+
 admin.site.register(ActivityLog)

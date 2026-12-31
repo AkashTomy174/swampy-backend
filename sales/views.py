@@ -2,6 +2,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -9,6 +10,7 @@ from rest_framework.views import APIView
 from accounts.models import PartnerProfile, log
 from accounts.permissions import IsActivePartner, IsAdminRole
 from saamvy import notify
+from saamvy.params import int_param
 
 from . import reports
 from .models import SaleEntry
@@ -20,7 +22,8 @@ def _label(e):
 
 
 def _report_args(params):
-    return dict(partner=params.get('partner_id') or None, product=params.get('product_id') or None, channel=params.get('channel') or None)
+    partner = 'direct' if params.get('partner_id') == 'direct' else int_param(params, 'partner_id')
+    return dict(partner=partner, product=int_param(params, 'product_id'), channel=params.get('channel') or None)
 
 
 class SaleAdminViewSet(viewsets.ModelViewSet):
@@ -34,7 +37,7 @@ class SaleAdminViewSet(viewsets.ModelViewSet):
         return SaleEntry.objects.select_related('product', 'partner', 'created_by')
 
     def list(self, request):
-        limit = min(int(request.query_params.get('limit', 200)), 2000)
+        limit = int_param(request.query_params, 'limit', 200, 2000)
         rows = self.get_queryset().order_by('-created_at', '-id')[:limit]
         return Response(self.get_serializer(rows, many=True).data)
 
@@ -64,7 +67,7 @@ class SaleAdminViewSet(viewsets.ModelViewSet):
         rows = list(reports.filtered(frm, to, **args))
         scope = 'All partners, products and channels'
         if args['partner'] and args['partner'] != 'direct':
-            scope = f"Partner: {PartnerProfile.objects.get(pk=args['partner']).company}"
+            scope = f"Partner: {get_object_or_404(PartnerProfile, pk=args['partner']).company}"
         pdf = reports.sales_pdf('Sales report', scope, frm, to, rows, reports.totals(rows))
         res = HttpResponse(pdf, content_type='application/pdf')
         res['Content-Disposition'] = f'attachment; filename="saamvy-sales-{frm}-to-{to}.pdf"'
@@ -99,7 +102,7 @@ class PartnerSalesView(APIView):
         rows = list(reports.filtered(frm, to, partner=p.id))
         prev = list(reports.filtered(pf, pt, partner=p.id))
         return Response({'from': frm, 'to': to, 'rows': SaleSerializer(rows, many=True).data, 'totals': reports.totals(rows),
-                         'prev_totals': reports.totals(prev), **reports.summary(rows, frm, to)})
+                         'prev_totals': reports.totals(prev), 'commission_pct': float(p.commission_pct), **reports.summary(rows, frm, to)})
 
 
 @api_view(['GET'])
@@ -117,6 +120,7 @@ def partner_sales_pdf(request):
 class EnquiryCreate(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_scope = 'enquiry'
 
     def post(self, request):
         s = EnquirySerializer(data=request.data)

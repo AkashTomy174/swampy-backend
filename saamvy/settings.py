@@ -3,10 +3,19 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-only-change-me')
-DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
+# Off unless asked for. manage.py turns it on for local work; the web server (wsgi.py) does not.
+DEBUG = os.environ.get('DJANGO_DEBUG', '0') == '1'
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-only-change-me' if DEBUG else '')
+if not DEBUG:
+    # Refuse to start half configured: a known key lets anyone sign in as admin, and SQLite on a
+    # host's temporary disk loses every sale at the next deploy.
+    missing = [n for n in ('DJANGO_SECRET_KEY', 'POSTGRES_DB') if not os.environ.get(n)]
+    if missing:
+        raise ImproperlyConfigured(f"Set {' and '.join(missing)}, or DJANGO_DEBUG=1 for local work.")
 ALLOWED_HOSTS = [h for h in os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h]
 
 INSTALLED_APPS = [
@@ -25,6 +34,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',  # serves the Django admin's CSS and JS
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -47,7 +57,7 @@ TEMPLATES = [{
 }]
 WSGI_APPLICATION = 'saamvy.wsgi.application'
 
-# SQLite for development. Set DATABASE_URL-style settings for PostgreSQL in production.
+# SQLite for development, PostgreSQL in production.
 if os.environ.get('POSTGRES_DB'):
     DATABASES = {'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -59,6 +69,8 @@ if os.environ.get('POSTGRES_DB'):
     }}
 else:
     DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'db.sqlite3'}}
+
+ALLOW_DEMO_DATA = DEBUG and not os.environ.get('POSTGRES_DB')  # seed_demo
 
 AUTH_USER_MODEL = 'accounts.User'
 AUTH_PASSWORD_VALIDATORS = [
@@ -74,19 +86,35 @@ USE_TZ = True
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+# Product photos. In production point this at a permanent volume, or a deploy deletes them.
+MEDIA_ROOT = Path(os.environ.get('MEDIA_ROOT') or BASE_DIR / 'media')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework_simplejwt.authentication.JWTAuthentication'],
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
-    'DEFAULT_THROTTLE_CLASSES': ['rest_framework.throttling.ScopedRateThrottle'],
-    'DEFAULT_THROTTLE_RATES': {'login': '10/min', 'partner_request': '5/hour'},
+    'DEFAULT_THROTTLE_CLASSES': ['saamvy.throttling.IPScopedThrottle'],
+    'DEFAULT_THROTTLE_RATES': {'login': '10/min', 'partner_request': '5/hour', 'password_reset': '5/hour',
+                               'enquiry': '10/hour', 'request_status': '20/min'},
 }
+PASSWORD_RESET_TIMEOUT = 2 * 60 * 60  # reset links work for 2 hours
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    # Tokens carry a fingerprint of the password, so changing it (a reset, or an admin setting a
+    # new one) signs out every device. The refresh serializer applies the same check to refreshes.
+    'CHECK_REVOKE_TOKEN': True,
+    'TOKEN_REFRESH_SERIALIZER': 'accounts.serializers.RefreshSerializer',
 }
+
+if not DEBUG:
+    # The host's proxy handles HTTPS and says so in this header.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r'^healthz$']  # the host checks this over plain HTTP
+    SECURE_HSTS_SECONDS = 30 * 24 * 60 * 60
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 CORS_ALLOWED_ORIGINS = [o for o in os.environ.get('CORS_ALLOWED_ORIGINS', 'http://localhost:5173').split(',') if o]
 

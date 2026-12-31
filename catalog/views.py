@@ -5,7 +5,7 @@ from accounts.models import log
 from accounts.permissions import IsAdminRole
 
 from .models import Product
-from .serializers import ProductSerializer
+from .serializers import ProductSerializer, PublicProductSerializer
 
 
 class PublicProductList(generics.ListAPIView):
@@ -13,7 +13,7 @@ class PublicProductList(generics.ListAPIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
-    serializer_class = ProductSerializer
+    serializer_class = PublicProductSerializer
     pagination_class = None
 
     def get_queryset(self):

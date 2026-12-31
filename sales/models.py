@@ -17,6 +17,7 @@ class SaleEntry(models.Model):
     channel = models.CharField(max_length=12, choices=Channel.choices)
     qty_kg = models.DecimalField(max_digits=12, decimal_places=2)
     rate_per_kg = models.DecimalField(max_digits=10, decimal_places=2)
+    commission_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0, editable=False)
     destination = models.CharField(max_length=120, blank=True)
     note = models.TextField(blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
@@ -27,9 +28,27 @@ class SaleEntry(models.Model):
     class Meta:
         ordering = ['-date', '-id']
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        obj = super().from_db(db, field_names, values)
+        obj._saved_partner_id = obj.partner_id
+        return obj
+
+    def save(self, *args, **kwargs):
+        # A sale keeps the partner's rate from when it was recorded. It takes the current
+        # rate only when it is new or moves to a different partner.
+        if self._state.adding or self.partner_id != getattr(self, '_saved_partner_id', None):
+            self.commission_pct = self.partner.commission_pct if self.partner_id else 0
+        super().save(*args, **kwargs)
+        self._saved_partner_id = self.partner_id
+
     @property
     def amount(self):
         return self.qty_kg * self.rate_per_kg
+
+    @property
+    def commission(self):
+        return self.amount * self.commission_pct / 100
 
     def __str__(self):
         return f'#{self.id} {self.product} {self.qty_kg} kg'
